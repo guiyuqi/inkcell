@@ -192,7 +192,8 @@ def _logical_lines(fill: dict, body_px: int, hand: Hand, text_w: float, book=Non
 
 
 def _plan_all(fill: dict, w_pt: float, band_pts: list[float], hand: Hand,
-              body_pt: float, book, span_fixed, dpi: int, extra_px: int = 0):
+              body_pt: float, book, span_fixed, dpi: int, extra_px: int = 0,
+              allow_spill: bool = True):
     """排一次版但不画：返回 (逻辑行, 每条占几行, 总占用, 字号, 像素字号)。"""
     k = dpi / 72.0
     n_bands = len(band_pts)
@@ -215,7 +216,9 @@ def _plan_all(fill: dict, w_pt: float, band_pts: list[float], hand: Hand,
             span = max(1, min(3, n_bands // max(1, len(items))))
         spans = [(1 if it[0] in ("t", "blank") else span) for it in items]
         used = sum(spans)
-        if used <= n_bands and stats.get("tbl_w", 0) <= avail:
+        # allow_spill：行数超出格子**不算问题**（filler 会补行），
+        # 只有"表格比版心还宽"才需要缩字号。空行数只是起排位置，不是篇幅上限。
+        if (used <= n_bands or allow_spill) and stats.get("tbl_w", 0) <= avail:
             break
         if body_pt <= 7.0:
             break
@@ -224,7 +227,8 @@ def _plan_all(fill: dict, w_pt: float, band_pts: list[float], hand: Hand,
 
 
 def plan_bands(fill: dict, w_pt: float, band_pts: list[float], hand: Hand,
-               body_pt: float = 11.0, book=None, span_fixed=None, dpi: int = 300
+               body_pt: float = 11.0, book=None, span_fixed=None, dpi: int = 300,
+               allow_spill: bool = True
                ) -> tuple[int, int, float]:
     """只算不画：返回 (需要占用几个空行, 逻辑行数, 用到的字号)。
 
@@ -233,7 +237,7 @@ def plan_bands(fill: dict, w_pt: float, band_pts: list[float], hand: Hand,
     if not fill or not band_pts:
         return 0, 0, body_pt
     items, spans, used, bp, _ = _plan_all(fill, w_pt, band_pts, hand, body_pt,
-                                          book, span_fixed, dpi)
+                                          book, span_fixed, dpi, allow_spill=allow_spill)
     return used, len(items), bp
 
 

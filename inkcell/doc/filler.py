@@ -507,7 +507,8 @@ def main() -> int:
                     from inkcell.render.slot import plan_bands
                     used, _n, _bp = plan_bands(slot[1], W - 12, heights, hand,
                                                body_pt=body_pt, book=book,
-                                               span_fixed=(args.span or None))
+                                               span_fixed=(args.span or None),
+                                               allow_spill=True)
                     extra = used - len(blanks)
                     if extra > 0:
                         last = blanks[-1]

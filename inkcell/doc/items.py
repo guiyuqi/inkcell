@@ -92,7 +92,9 @@ def main() -> int:
                 h = line_height_pt(paras[k])
                 cpl = max(8, int(width / args.body_pt))       # 每行能写几个字
                 lines = max(1, bands // max(1, args.span))
-                budget = lines * cpl
+                # 空行只是"起排位置"，不是篇幅上限：内容多就往下补行（spill），
+                # 所以预算给一个"按格子算"的下界 + 一个"按内容"的常见下限。
+                budget = max(lines * cpl, 240)
                 payload = have_payload.get((norm(section), norm(t)))
                 chars = have.get((norm(section), norm(t)), None)
                 pl = payload or {}
@@ -113,7 +115,9 @@ def main() -> int:
                 rows.append({"section": section, "item": t, "bands": bands,
                              "band_pt": round(h, 1), "lines": lines,
                              "chars_per_line": cpl, "budget_chars": budget,
-                             "chars": chars, "status": status})
+                             "chars": chars, "status": status,
+                             "growable": True,
+                             "note": "空行只是起排位置，写多了会补行，不是篇幅上限"})
             i = max(j, i + 1)
             continue
         i += 1
