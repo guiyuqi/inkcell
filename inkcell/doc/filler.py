@@ -240,11 +240,26 @@ def append_parts(doc, after, parts, w_pt: float, stat: dict,
                 print(f"  !! 追加图缺失：{f}", file=sys.stderr)
                 continue
             p = _new_para_after(last)
+            # 这一段的用途就是"放一张图"，所以用**行内图**（会占位、把后面的内容顶下去）。
+            # 浮动图（behindDoc+wrapNone）不占位，后面的代码会直接压在图上。
+            # 但行内图怕"exact 行距"把图裁掉，所以先把这一段的行距改成自动。
+            pPr = p._p.get_or_add_pPr()
+            sp = pPr.find(qn("w:spacing"))
+            if sp is None:
+                from docx.oxml import OxmlElement
+                sp = OxmlElement("w:spacing")
+                pPr.append(sp)
+            sp.set(qn("w:line"), "240")
+            sp.set(qn("w:lineRule"), "auto")
+            sp.set(qn("w:before"), "60")
+            sp.set(qn("w:after"), "60")
+            try:
+                from docx.enum.text import WD_ALIGN_PARAGRAPH
+                p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            except Exception:
+                pass
             run = p.add_run()
             run.add_picture(str(f), width=_Pt(w_pt))
-            dr = run._r.find(qn("w:drawing"))
-            if dr is not None:
-                to_anchor(dr, offset_y=0, shape_id=9000 + stat.get("imgs", 0))
             stat["imgs"] = stat.get("imgs", 0) + 1
             last = p
         elif part.get("code"):

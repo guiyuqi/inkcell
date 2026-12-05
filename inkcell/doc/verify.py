@@ -73,9 +73,17 @@ def main() -> int:
     root = out.element.body
     anchors = root.findall(".//" + qn("w:drawing") + "/" + qn("wp:anchor"))
     inlines = root.findall(".//" + qn("w:drawing") + "/" + qn("wp:inline"))
-    print(f"浮动图 {len(anchors)} 张，inline {len(inlines)} 张", end="  ")
-    if inlines:
-        print("✗ 还有 inline（会顶开行高）"); ok = False
+    # 行内图只有在"这一段的用途就是放图"（没有文字）时才允许：
+    # 正文里的行内图会顶开行高，那才是错的。
+    bad_inline = 0
+    for p in out.paragraphs:
+        has_inline = bool(p._p.findall(".//" + qn("wp:inline")))
+        if has_inline and p.text.strip():
+            bad_inline += 1
+    print(f"浮动图 {len(anchors)} 张，inline {len(inlines)} 张（其中正文里的 {bad_inline} 张）",
+          end="  ")
+    if bad_inline:
+        print("✗ 正文里有 inline（会顶开行高）"); ok = False
     else:
         print("✓")
 
