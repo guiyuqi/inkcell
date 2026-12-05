@@ -497,7 +497,7 @@ def main() -> int:
                 # 绝不因为格子短而裁掉句子，也不把字缩到看不清
                 if not slot[1].get("code") and not slot[1].get("figure"):
                     from inkcell.render.slot import plan_bands
-                    used, _n, _bp = plan_bands(slot[1], W - 4, heights, hand,
+                    used, _n, _bp = plan_bands(slot[1], W - 12, heights, hand,
                                                body_pt=body_pt, book=book,
                                                span_fixed=(args.span or None))
                     extra = used - len(blanks)
@@ -522,21 +522,21 @@ def main() -> int:
 
                 if slot[1].get("figure"):
                     # 电路图：整格一张，不分条（分条会把线条切开）
-                    img = render_figure(slot[1], W - 4, H, cur_dir, dpi=300)
+                    img = render_figure(slot[1], W - 12, H, cur_dir, dpi=300)
                     if img is not None:
                         stat["slots"] += 1
                         png = outdir / f"slot{stat['slots']:02d}_fig.png"
                         img.save(png, dpi=(300, 300))
                         run = blanks[0].add_run()
                         run.font.size = Pt(para_size_pt(blanks[0]))
-                        run.add_picture(str(png), width=Pt(W - 4), height=Pt(H))
+                        run.add_picture(str(png), width=Pt(W - 12), height=Pt(H))
                         dr = run._r.find(qn("w:drawing"))
                         if dr is not None:
                             to_anchor(dr, offset_y=0, shape_id=stat["slots"] * 100)
                         stat["imgs"] += 1
                         stat.setdefault("calc", []).append((slot[0], round(H, 1), body_pt))
                 else:
-                    items = render_bands(slot[1], W - 4, heights, hand,
+                    items = render_bands(slot[1], W - 12, heights, hand,
                                          seed=args.seed + stat["slots"], dpi=300,
                                          bold=args.bold, noise=args.noise, body_pt=body_pt,
                                          book=book, span_fixed=(args.span or None),
@@ -547,17 +547,17 @@ def main() -> int:
                         for nn, (bi, span, strip) in enumerate(items):
                             spng = outdir / f"slot{stat['slots']:02d}_{nn:02d}.png"
                             strip.save(spng, dpi=(300, 300))
-                            acc_h = sum(heights[bi:bi + span])
+                            acc_h = sum(heights[bi:bi + span]) * (W - 12) / (W - 4)
                             run = blanks[bi].add_run()
                             run.font.size = Pt(para_size_pt(blanks[bi]))
-                            run.add_picture(str(spng), width=Pt(W - 4), height=Pt(acc_h))
+                            run.add_picture(str(spng), width=Pt(W - 12), height=Pt(acc_h))
                             dr = run._r.find(qn("w:drawing"))
                             if dr is not None:
                                 to_anchor(dr, offset_y=0, shape_id=sid + nn)
                             stat["imgs"] += 1
                         stat.setdefault("calc", []).append((slot[0], round(H, 1), body_pt))
                     if slot[1].get("append") and blanks:
-                        append_parts(doc, blanks[-1], slot[1]["append"], W - 4, stat,
+                        append_parts(doc, blanks[-1], slot[1]["append"], W - 12, stat,
                                      fig_dir=cur_dir, code_dir=code_dir,
                                      code_pt=args.code_pt, code_pitch=args.code_pitch)
             i = j
