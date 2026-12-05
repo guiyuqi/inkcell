@@ -179,13 +179,13 @@ class Writer:
                 # 行尾那一个字会被 paste 裁掉半个 —— 宁可往里挤一点，也不切字。
                 px = int(pen + dx + g.dx)
                 py = int(gy + dy + g.dy)
-                cw, chh = self.canvas.width, self.canvas.height
+                cw = self.canvas.width
+                # 只夹横向：字形的画布比墨迹大，按画布夹纵向会把整字往下顶、
+                # 墨迹贴到图底（用户看到"下面被截断"）。纵向交给行高与基线。
                 if px + solid.width > cw:
                     px = cw - solid.width
                     self.clamped = True
-                if py + solid.height > chh:
-                    py = chh - solid.height
-                self.canvas.paste(solid, (px, max(0, py)), mask)
+                self.canvas.paste(solid, (px, py), mask)
                 self.fresh = False
                 pen += g.advance
 

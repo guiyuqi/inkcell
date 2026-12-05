@@ -44,12 +44,12 @@ def _make_writer(paper: Paper, W: int, H: int, hand: Hand, seed: int, bold: int,
     return w
 
 
-def _safe(img: Image.Image, pad: int = 12) -> Image.Image:
-    """兜底：保证墨迹离画布边至少 pad 像素。
+def _safe(img: Image.Image, pad_x: int = 12, pad_y: int = 6) -> Image.Image:
+    """兜底：横向保证留 pad_x，纵向只留 pad_y。
 
-    注意：满宽的内容（表格行）墨迹本来就会贴到边，这里**只缩放一次墨迹**，
-    不能整图反复缩小 —— 早期版本那样递归会把图缩到 1x1，
-    贴进文档后被拉成一条线（表格行整行消失）。
+    纵向不能留太多：一行的画布高度就等于行高（12pt 的字在 12.6pt 的画布里），
+    纵向给 12px 会把字整体缩小一半（用户看到"字变小/像被切"就是这个原因）。
+    横向画布很宽，留 12px 完全没负担。只缩一次墨迹，绝不反复缩。
     """
     a = np.asarray(img.convert("L"))
     ink = a < 128
@@ -59,12 +59,12 @@ def _safe(img: Image.Image, pad: int = 12) -> Image.Image:
     W, H = img.size
     x0, x1, y0, y1 = int(xs.min()), int(xs.max()), int(ys.min()), int(ys.max())
     ink_w, ink_h = x1 - x0 + 1, y1 - y0 + 1
-    avail_w, avail_h = max(1, W - 2 * pad), max(1, H - 2 * pad)
-    bg = (255, 255, 255) if img.mode == "RGB" else 0   # RGB 必须给三元组，给 int 会变成红色底
+    avail_w, avail_h = max(1, W - 2 * pad_x), max(1, H - 2 * pad_y)
+    bg = (255, 255, 255) if img.mode == "RGB" else 0
 
     if ink_w <= avail_w and ink_h <= avail_h:
-        dx = pad - x0 if x0 < pad else (W - pad - 1) - x1 if x1 > W - pad - 1 else 0
-        dy = pad - y0 if y0 < pad else (H - pad - 1) - y1 if y1 > H - pad - 1 else 0
+        dx = pad_x - x0 if x0 < pad_x else (W - pad_x - 1) - x1 if x1 > W - pad_x - 1 else 0
+        dy = pad_y - y0 if y0 < pad_y else (H - pad_y - 1) - y1 if y1 > H - pad_y - 1 else 0
         if dx == 0 and dy == 0:
             return img
         out = Image.new(img.mode, (W, H), bg)
@@ -284,16 +284,18 @@ def render_bands(fill: dict, w_pt: float, band_pts: list[float],
                 continue
             h_pt = sum(band_pts[bi:bi + sp])
             paper, W, H = _canvas(w_pt, h_pt, dpi, noise)
-            w = _make_writer(paper, W, H, hand, seed + bi * 31, bold, body_px, book=book)
-            base_y = min(float(H * 0.62), float(H - body_px * 0.30))
+            # 表格行只有一行高，字要再小一点才有上下白边；正文留 8% 的余量
+            draw_px = max(8, int(body_px * (0.92 if kind == "p" else 0.78)))
+            w = _make_writer(paper, W, H, hand, seed + bi * 31, bold, draw_px, book=book)
+            base_y = min(float(H * 0.62), float(H - draw_px * 0.35))
             w.y = base_y
             if kind == "p":
                 atoms_line, ind = payload                        # type: ignore[misc]
                 jitter = float(np.random.default_rng(seed + bi).normal(0.0, body_px * 0.10))
-                w._draw_line(atoms_line, ind + jitter, base_y, body_px)
+                w._draw_line(atoms_line, ind + jitter, base_y, draw_px)
             else:
                 for cell_atoms, x in payload:                    # type: ignore[misc]
-                    w._draw_line(cell_atoms, float(x), base_y, body_px)
+                    w._draw_line(cell_atoms, float(x), base_y, draw_px)
             flat = _flat(w, W, H)
             clamped = clamped or (kind == "p" and getattr(w, "clamped", False))
             if kind != "p" and _touches_edge(flat):
@@ -304,10 +306,10 @@ def render_bands(fill: dict, w_pt: float, band_pts: list[float],
                 w2.y = base_y
                 if kind == "p":
                     atoms_line, ind = payload                    # type: ignore[misc]
-                    w2._draw_line(atoms_line, ind, base_y, body_px)
+                    w2._draw_line(atoms_line, ind, base_y, draw_px)
                 else:
                     for cell_atoms, x in payload:                # type: ignore[misc]
-                        w2._draw_line(cell_atoms, float(x), base_y, body_px)
+                        w2._draw_line(cell_atoms, float(x), base_y, draw_px)
                 wide = _flat(w2, W2, H)
                 flat = wide.resize((W, H), Image.LANCZOS)
             out.append((bi, sp, flat))

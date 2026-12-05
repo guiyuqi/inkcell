@@ -547,7 +547,7 @@ def main() -> int:
                         for nn, (bi, span, strip) in enumerate(items):
                             spng = outdir / f"slot{stat['slots']:02d}_{nn:02d}.png"
                             strip.save(spng, dpi=(300, 300))
-                            acc_h = sum(heights[bi:bi + span]) * (W - 12) / (W - 4)
+                            acc_h = sum(heights[bi:bi + span])
                             run = blanks[bi].add_run()
                             run.font.size = Pt(para_size_pt(blanks[bi]))
                             run.add_picture(str(spng), width=Pt(W - 12), height=Pt(acc_h))

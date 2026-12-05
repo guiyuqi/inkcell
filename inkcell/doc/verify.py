@@ -142,7 +142,7 @@ def main() -> int:
                 continue
             ys, xs = np.where(ink)
             if xs.min() <= 8 or xs.max() >= a.shape[1] - 9 or \
-               ys.min() <= 2 or ys.max() >= a.shape[0] - 3:
+               ys.min() <= 3 or ys.max() >= a.shape[0] - 4:
                 clipped.append(f.name)
         print(f"格子图裁边  检查 {len(files)} 张，贴边 {len(clipped)} 张")
         for c in clipped[:10]:
