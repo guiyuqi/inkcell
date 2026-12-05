@@ -175,6 +175,15 @@ class Writer:
                 ink_now = Ink(rgb=self.ink.rgb, alpha=max(0.55, min(1.0, a_i)),
                               pressure=pressure)
                 solid, mask = ink_tile(g, ink_now, ink_now.alpha)
+                # 每个字在自己的框里"歪一点、挪一点"，但幅度受限于框内的留白：
+                # 字形画布 1.3em 宽、墨迹 0.86em，左右各有约 0.22em 余量，
+                # 上下靠行高反算的 6px 白边，所以 ±3° 旋转、±0.05em 平移都不会出框。
+                if self.hand.rot_sigma:
+                    deg = float(self.rng.normal(0, self.hand.rot_sigma)) * 57.29578
+                    deg = max(-3.0, min(3.0, deg))
+                    if abs(deg) >= 0.2:
+                        solid = solid.rotate(deg, resample=Image.BICUBIC, expand=False)
+                        mask = mask.rotate(deg, resample=Image.BICUBIC, expand=False)
                 # 贴图坐标夹在画布内：字形的墨迹比 advance 宽时，
                 # 行尾那一个字会被 paste 裁掉半个 —— 宁可往里挤一点，也不切字。
                 px = int(pen + dx + g.dx)

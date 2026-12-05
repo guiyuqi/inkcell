@@ -74,8 +74,15 @@ def _safe(img: Image.Image, pad_x: int = 12, pad_y: int = 6) -> Image.Image:
     f = min(avail_w / ink_w, avail_h / ink_h)
     crop = img.crop((x0, y0, x1 + 1, y1 + 1))
     nw, nh = max(1, int(crop.width * f)), max(1, int(crop.height * f))
+    small = crop.resize((nw, nh), Image.LANCZOS)
     out = Image.new(img.mode, (W, H), bg)
-    out.paste(crop.resize((nw, nh), Image.LANCZOS), ((W - nw) // 2, (H - nh) // 2))
+    # 横向保持原来的起笔位置（只按比例缩），**不要居中** ——
+    # 居中会把整行往右推（行首缩进最多差 250px，看起来就是每行都不对齐）。
+    px = int(round(x0 * f))
+    py = (H - nh) // 2                      # 纵向居中：让上下留白相等
+    px = max(pad_x, min(px, W - pad_x - nw))
+    py = max(pad_y, min(py, H - pad_y - nh))
+    out.paste(small, (px, py))
     return out
 
 

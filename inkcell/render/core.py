@@ -78,9 +78,9 @@ class Hand:
     variants: int = 4            # 每个字预生成几种写法
     # 排版时的单字扰动（相对字号的倍数）
     size_sigma: float = 0.014    # 字号
-    dx_sigma: float = 0.028      # 水平位置
-    dy_sigma: float = 0.038      # 基线漂移
-    rot_sigma: float = 0.026      # 整字旋转（弧度，约 1.5°）
+    dx_sigma: float = 0.045      # 水平位置（±4.5% em）
+    dy_sigma: float = 0.060      # 基线漂移（±6% em）
+    rot_sigma: float = 0.030      # 每个字的随机转角（弧度，约 1.7°，限幅 ±3°）
     # 同一个字的不同"写法"之间的差异（这才是像不像的关键）
     var_scale: float = 0.042     # 横向/纵向各自 ±4%
     var_shear: float = 0.045     # 倾斜 ±4.5%
