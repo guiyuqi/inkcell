@@ -265,6 +265,14 @@ def append_parts(doc, after, parts, w_pt: float, stat: dict,
         elif part.get("code"):
             lines = load_code(part["code"], code_dir or Path("."))
             seed = _new_para_after(last)
+            # 代码段必须左对齐：seed 是从上一段（图，居中）克隆来的，居中会把整段代码推到页面中间
+            try:
+                from docx.enum.text import WD_ALIGN_PARAGRAPH
+                seed.alignment = WD_ALIGN_PARAGRAPH.LEFT
+                seed.paragraph_format.left_indent = None
+                seed.paragraph_format.first_line_indent = None
+            except Exception:
+                pass
             paste_code(doc, [seed], lines, size_pt=code_pt, pitch_pt=code_pitch)
             cur, n = seed, 0
             while n < len(lines) - 1:
