@@ -284,10 +284,12 @@ def render_bands(fill: dict, w_pt: float, band_pts: list[float],
                 continue
             h_pt = sum(band_pts[bi:bi + sp])
             paper, W, H = _canvas(w_pt, h_pt, dpi, noise)
-            # 表格行只有一行高，字要再小一点才有上下白边；正文留 8% 的余量
-            draw_px = max(8, int(body_px * (0.92 if kind == "p" else 0.78)))
+            # 字号由**行高**反算，而不是由字号推出高度 —— 这就是"一个字一个框"：
+            # 汉字的墨迹高约 0.86 em，留出 10% 上下白边，字就物理上不可能顶到框外。
+            draw_px = max(8, int(min(body_px * (0.92 if kind == "p" else 0.80),
+                                     H * 0.74)))
             w = _make_writer(paper, W, H, hand, seed + bi * 31, bold, draw_px, book=book)
-            base_y = min(float(H * 0.62), float(H - draw_px * 0.35))
+            base_y = float(H * 0.76)          # 基线固定在框高的 76%，上下各留白
             w.y = base_y
             if kind == "p":
                 atoms_line, ind = payload                        # type: ignore[misc]
