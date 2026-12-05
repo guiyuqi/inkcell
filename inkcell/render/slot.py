@@ -32,8 +32,8 @@ def _canvas(w_pt: float, h_pt: float, dpi: int, noise: int) -> tuple[Paper, int,
 
 def _make_writer(paper: Paper, W: int, H: int, hand: Hand, seed: int, bold: int,
                  body_px: int, book=None) -> Writer:
-    style = Style(body=body_px, pitch=1.45, margin_l=max(2, int(body_px * 0.10)),
-                  margin_r=int(body_px * 0.85),
+    style = Style(body=body_px, pitch=1.45, margin_l=max(3, int(body_px * 0.14)),
+                  margin_r=int(body_px * 1.35),
                   margin_t=0, margin_b=0, indent_chars=2.0, para_gap=0.0)
     w = Writer(hand=hand, paper=paper, style=style, ink=Ink(bold=bold), seed=seed,
                keep_with_next=1)
@@ -44,7 +44,7 @@ def _make_writer(paper: Paper, W: int, H: int, hand: Hand, seed: int, bold: int,
     return w
 
 
-def _safe(img: Image.Image, pad: int = 4) -> Image.Image:
+def _safe(img: Image.Image, pad: int = 12) -> Image.Image:
     """兜底：保证墨迹离画布边至少 pad 像素。
 
     注意：满宽的内容（表格行）墨迹本来就会贴到边，这里**只缩放一次墨迹**，
@@ -166,7 +166,7 @@ def _plan_all(fill: dict, w_pt: float, band_pts: list[float], hand: Hand,
     items, spans, used, stats, avail = [], [], 0, {}, 0.0
     for _ in range(40):
         body_px = max(8, int(body_pt * k))
-        avail = w_pt * k - body_px * 0.95
+        avail = w_pt * k - body_px * 1.60
         stats = {}
         items = _logical_lines(fill, body_px, hand, avail, book=book, stats=stats)
         if len(items) > n_bands:
