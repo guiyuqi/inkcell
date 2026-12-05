@@ -57,6 +57,7 @@ class Writer:
         self.page_no = 0
         self.y = 0.0
         self.print_font = None
+        self.clamped = False        # 行尾字被内收过（说明 wrap 宽度略宽）
         if self.style.print_font:
             self.print_font = ImageFont.truetype(
                 self.style.print_font,
@@ -174,7 +175,17 @@ class Writer:
                 ink_now = Ink(rgb=self.ink.rgb, alpha=max(0.55, min(1.0, a_i)),
                               pressure=pressure)
                 solid, mask = ink_tile(g, ink_now, ink_now.alpha)
-                self.canvas.paste(solid, (int(pen + dx + g.dx), int(gy + dy + g.dy)), mask)
+                # 贴图坐标夹在画布内：字形的墨迹比 advance 宽时，
+                # 行尾那一个字会被 paste 裁掉半个 —— 宁可往里挤一点，也不切字。
+                px = int(pen + dx + g.dx)
+                py = int(gy + dy + g.dy)
+                cw, chh = self.canvas.width, self.canvas.height
+                if px + solid.width > cw:
+                    px = cw - solid.width
+                    self.clamped = True
+                if py + solid.height > chh:
+                    py = chh - solid.height
+                self.canvas.paste(solid, (px, max(0, py)), mask)
                 self.fresh = False
                 pen += g.advance
 

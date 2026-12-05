@@ -32,7 +32,7 @@ def _canvas(w_pt: float, h_pt: float, dpi: int, noise: int) -> tuple[Paper, int,
 
 def _make_writer(paper: Paper, W: int, H: int, hand: Hand, seed: int, bold: int,
                  body_px: int, book=None) -> Writer:
-    style = Style(body=body_px, pitch=1.45, margin_l=max(3, int(body_px * 0.14)),
+    style = Style(body=body_px, pitch=1.45, margin_l=max(4, int(body_px * 0.30)),
                   margin_r=int(body_px * 1.35),
                   margin_t=0, margin_b=0, indent_chars=2.0, para_gap=0.0)
     w = Writer(hand=hand, paper=paper, style=style, ink=Ink(bold=bold), seed=seed,
@@ -79,6 +79,20 @@ def _safe(img: Image.Image, pad: int = 12) -> Image.Image:
     return out
 
 
+def _touches_edge(img: Image.Image, tol: int = 2) -> bool:
+    """墨迹贴到**右**边 = 行尾有字被画到画布外、裁掉了。
+
+    左边不算：续行本来就从左边距起笔，字形的左侧可以略出界一点点，
+    那是正常的（而且左边的字没有被切）。
+    """
+    a = np.asarray(img.convert("L"))
+    ink = a < 128
+    if not ink.any():
+        return False
+    xs = np.where(ink)[1]
+    return bool(xs.max() >= a.shape[1] - 1 - tol)
+
+
 def _flat(w: Writer, W: int, H: int) -> Image.Image:
     page = w.pages[0].crop((0, 0, W, H))
     base = Image.new("RGB", (W, H), (255, 255, 255))
@@ -94,6 +108,19 @@ def _logical_lines(fill: dict, body_px: int, hand: Hand, text_w: float, book=Non
     断行会算错、行尾会超出或空一大截。
     """
     out: list[tuple[str, object]] = []
+    def _with_gaps(fn):
+        """在基本宽度上补上 Writer 画的时候会在"中英交界"多塞的空隙。"""
+        def wrap(t: str) -> float:
+            w = fn(t)
+            prev = None
+            for ch in t:
+                kind = "latin" if (ord(ch) < 128 and not ch.isspace()) else "cjk"
+                if prev is not None and prev != kind and "latin" in (prev, kind):
+                    w += body_px * 0.11
+                prev = kind
+            return w
+        return wrap
+
     if book is None:
         # 没有字库时才需要字体来量宽度；有字库就按字库的 advance 量，
         # 这样 "没有回落字体" 也能跑（只要求字库覆盖所有字）。
@@ -101,6 +128,7 @@ def _logical_lines(fill: dict, body_px: int, hand: Hand, text_w: float, book=Non
 
         def meas(s: str) -> float:
             return font.getlength(s)
+
     else:
         def meas(s: str) -> float:
             tot = 0.0
@@ -116,6 +144,8 @@ def _logical_lines(fill: dict, body_px: int, hand: Hand, text_w: float, book=Non
         ind = body_px * 2.0
         for n, ln in enumerate(break_lines(at, text_w, first_indent=ind)):
             out.append(("p", (ln, ind if n == 0 else 0.0)))
+
+    meas = _with_gaps(meas)
 
     for line in fill.get("lead", []):
         para(line)
@@ -155,7 +185,7 @@ def _logical_lines(fill: dict, body_px: int, hand: Hand, text_w: float, book=Non
 
 
 def _plan_all(fill: dict, w_pt: float, band_pts: list[float], hand: Hand,
-              body_pt: float, book, span_fixed, dpi: int):
+              body_pt: float, book, span_fixed, dpi: int, extra_px: int = 0):
     """排一次版但不画：返回 (逻辑行, 每条占几行, 总占用, 字号, 像素字号)。"""
     k = dpi / 72.0
     n_bands = len(band_pts)
@@ -166,7 +196,7 @@ def _plan_all(fill: dict, w_pt: float, band_pts: list[float], hand: Hand,
     items, spans, used, stats, avail = [], [], 0, {}, 0.0
     for _ in range(40):
         body_px = max(8, int(body_pt * k))
-        avail = w_pt * k - body_px * 1.60
+        avail = w_pt * k - body_px * 1.95 - extra_px
         stats = {}
         items = _logical_lines(fill, body_px, hand, avail, book=book, stats=stats)
         if len(items) > n_bands:
@@ -214,55 +244,80 @@ def render_bands(fill: dict, w_pt: float, band_pts: list[float],
     if not fill or not band_pts:
         return out
     k = dpi / 72.0
-
     n_bands = len(band_pts)
-    items, rows_span, used, body_pt, body_px = _plan_all(
-        fill, w_pt, band_pts, hand, body_pt, book, span_fixed, dpi)
-    if not items:
-        return out
-    if used > n_bands:
-        print(f"   ⚠ {used} 行占用 > {n_bands} 个空行（已缩到 {body_pt:.1f}pt）", flush=True)
+    base_body_pt = body_pt
+    out = []
 
-    # 除不尽的情况（17 个空行放 7 行）改成"按比例铺满"：
-    # 每行占的带宽按 i/k 均分，格内行距最多差一个空行，但整个格子是满的。
-    # 表格不铺（数据行应该紧凑）。
-    if span_fixed is None and not fill.get("table") and len(items) >= 2:
-        kk = len(items)
-        base, rem = divmod(n_bands, kk)
-        if base >= 1:
-            # 先给每行一样的高度，除不尽的余数补给最后几行：
-            # 这样整块看起来行距是均匀的，只有末尾松一点（手写本来就会这样）
-            rows_span = [base] * kk
-            for i in range(kk - rem, kk):
-                rows_span[i] += 1
-            used = sum(rows_span)
+    # 字被画到画布边外 = 被裁：宁可把这一格的行宽再收一点重排，也不能切字。
+    for attempt in range(6):
+        extra_px = int(base_body_pt * k * 0.30 * attempt)
+        items, rows_span, used, body_pt, body_px = _plan_all(
+            fill, w_pt, band_pts, hand, base_body_pt, book, span_fixed, dpi,
+            extra_px=extra_px)
+        if not items:
+            return []
+        if used > n_bands and attempt == 0:
+            print(f"   ⚠ {used} 行占用 > {n_bands} 个空行（已缩到 {body_pt:.1f}pt）", flush=True)
 
-    total = used
-    top = 0 if top_align else max(0, (n_bands - min(total, n_bands)) // 2)
+        # 除不尽（17 个空行放 7 行）改成按比例铺满；表格不铺。
+        if span_fixed is None and not fill.get("table") and len(items) >= 2:
+            kk = len(items)
+            base, rem = divmod(n_bands, kk)
+            if base >= 1:
+                rows_span = [base] * kk
+                for i in range(kk - rem, kk):
+                    rows_span[i] += 1
+                used = sum(rows_span)
 
-    pos = top
-    for item, sp in zip(items, rows_span):
-        kind, payload = item
-        if pos + sp > n_bands:
+        total = used
+        top = 0 if top_align else max(0, (n_bands - min(total, n_bands)) // 2)
+        out = []
+        clamped = False
+        pos = top
+        for item, sp in zip(items, rows_span):
+            kind, payload = item
+            if pos + sp > n_bands:
+                break
+            bi = pos
+            pos += sp
+            if kind == "blank":
+                continue
+            h_pt = sum(band_pts[bi:bi + sp])
+            paper, W, H = _canvas(w_pt, h_pt, dpi, noise)
+            w = _make_writer(paper, W, H, hand, seed + bi * 31, bold, body_px, book=book)
+            base_y = min(float(H * 0.62), float(H - body_px * 0.30))
+            w.y = base_y
+            if kind == "p":
+                atoms_line, ind = payload                        # type: ignore[misc]
+                jitter = float(np.random.default_rng(seed + bi).normal(0.0, body_px * 0.10))
+                w._draw_line(atoms_line, ind + jitter, base_y, body_px)
+            else:
+                for cell_atoms, x in payload:                    # type: ignore[misc]
+                    w._draw_line(cell_atoms, float(x), base_y, body_px)
+            flat = _flat(w, W, H)
+            clamped = clamped or (kind == "p" and getattr(w, "clamped", False))
+            if kind != "p" and _touches_edge(flat):
+                # 表格行：列位置是按文字宽度算的，某个格子画出来略宽就会顶到右边。
+                # 改用更宽的画布重画这一行，再等比缩回原宽度 —— 宽度不变、一个字都不裁。
+                paper2, W2, _H2 = _canvas(w_pt * 1.30, h_pt, dpi, noise)
+                w2 = _make_writer(paper2, W2, H, hand, seed + bi * 31, bold, body_px, book=book)
+                w2.y = base_y
+                if kind == "p":
+                    atoms_line, ind = payload                    # type: ignore[misc]
+                    w2._draw_line(atoms_line, ind, base_y, body_px)
+                else:
+                    for cell_atoms, x in payload:                # type: ignore[misc]
+                        w2._draw_line(cell_atoms, float(x), base_y, body_px)
+                wide = _flat(w2, W2, H)
+                flat = wide.resize((W, H), Image.LANCZOS)
+            out.append((bi, sp, flat))
+
+        if not clamped and not any(_touches_edge(img) for _, _, img in out):
             break
-        bi = pos
-        pos += sp
-        if kind == "blank":
-            continue
-        h_pt = sum(band_pts[bi:bi + sp])
-        paper, W, H = _canvas(w_pt, h_pt, dpi, noise)
-        w = _make_writer(paper, W, H, hand, seed + bi * 31, bold, body_px, book=book)
-        base_y = min(float(H * 0.62), float(H - body_px * 0.30))
-        w.y = base_y
-        if kind == "p":
-            atoms_line, ind = payload                            # type: ignore[misc]
-            jitter = float(np.random.default_rng(seed + bi).normal(0.0, body_px * 0.10))
-            w._draw_line(atoms_line, ind + jitter, base_y, body_px)
-        else:
-            for cell_atoms, x in payload:                        # type: ignore[misc]
-                w._draw_line(cell_atoms, float(x), base_y, body_px)
-        out.append((bi, sp, _safe(_flat(w, W, H))))
-    return out
+        if attempt == 5:
+            pass    # 已夹紧、没有裁字；只是 wrap 略宽，留着不影响交付
+    return [(bi, sp, _safe(img)) for bi, sp, img in out]
+
 
 
 def load_code(names: list[str], src_dir: Path) -> list[str]:
