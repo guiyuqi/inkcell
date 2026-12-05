@@ -18,6 +18,19 @@ pip install -e .
 字体回退可选：把任意 `.ttf` 放进 `assets/fonts/`，或设 `INKCELL_FONTS=/path/to/fonts`。
 字库覆盖全部要写的字时不需要字体。
 
+## 推荐流程（先审预算，再写文本）
+
+```bash
+inkcell items --project . --body-pt 12      # ① 读模板 → data/plan.json：每个条目几个空行、能写几行几字
+#    看一眼 plan.json，把"待写/偏短"的条目按预算写进 data/fill_data.json
+inkcell proof --project . --body-pt 12      # ② 审文案：work/copy.txt + 重复句/碎段落检查
+inkcell fill  --project . --docx src_docx/tpl.docx   # ③ 嵌入
+inkcell verify --src ... --out ... --fill-data ...   # ④ 交付前自检
+```
+
+多这一步 `plan.json` 的意义：**字数预算和"写没写"在动版面前就能审**，
+不用等渲染完才发现某条只有一两句话、或者两条内容互相覆盖。
+
 ## 命令
 
 | 命令 | 作用 |
@@ -29,7 +42,9 @@ pip install -e .
 | `inkcell glyphs` | 原始矢量笔迹（含压力）→ 重渲字形库，粗细可调 |
 | `inkcell sample` | 用字库拼一段样张 |
 | `inkcell fill` | 把字迹填进 docx |
-| `inkcell verify` | 交付前自检 |
+| `inkcell verify` | 交付前自检（版面 / 图变形 / 裁边 / 条目完整性） |
+| `inkcell items` | 读模板 → 条目与字数预算 `data/plan.json` |
+| `inkcell proof` | 审文案：纯文本稿 + 重复句 / 碎段落检查 |
 
 ```bash
 # 生成字表：报告用字在前，后面补常用字；同一个字连写四遍

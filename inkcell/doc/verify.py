@@ -116,6 +116,10 @@ def main() -> int:
         cx = int(ext.get("cx")); cy = int(ext.get("cy"))
         if not cx or not cy or not w_px:
             continue
+        if min(w_px, h_px) < 20:
+            bad.append((rid, w_px, h_px, round(cy / cx, 3)))
+            bad_kind = True
+            continue
         want = h_px / w_px
         got = cy / cx
         diff = abs(got - want) / want * 100

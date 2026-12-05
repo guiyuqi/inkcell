@@ -8,6 +8,8 @@
     inkcell sample     用字库拼一段样张
     inkcell fill       把字迹填进既有 docx（版面不动）
     inkcell verify     交付前自检（版面/图变形/裁边/条目完整性）
+    inkcell items      读模板 → 条目/字数预算（写文本前先审这张表）
+    inkcell proof      嵌入前审文案（段落是否连贯、有没有重复句）
     inkcell app        打包手机离线 APK
 """
 from __future__ import annotations
@@ -25,6 +27,8 @@ COMMANDS = {
     "sample": ("inkcell.sample", "拼样张"),
     "fill": ("inkcell.doc.filler", "填充 docx"),
     "verify": ("inkcell.doc.verify", "自检"),
+    "items": ("inkcell.doc.items", "读模板 → 条目与字数预算 JSON"),
+    "proof": ("inkcell.doc.proof", "嵌入前审文案（纯文本）"),
     "app": ("inkcell.app.build", "打包 APK"),
 }
 

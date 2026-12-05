@@ -45,10 +45,11 @@ def _make_writer(paper: Paper, W: int, H: int, hand: Hand, seed: int, bold: int,
 
 
 def _safe(img: Image.Image, pad: int = 4) -> Image.Image:
-    """兜底：墨迹离画布边至少留 pad 像素，否则平移/微缩。
+    """兜底：保证墨迹离画布边至少 pad 像素。
 
-    真迹是按"它自己写的高度"摆的，偶尔会比汉字高半格，贴到画布上沿就少一截；
-    行首的第一个字也可能压到左沿。与其让人去挑错，不如这里保证不出界。
+    注意：满宽的内容（表格行）墨迹本来就会贴到边，这里**只缩放一次墨迹**，
+    不能整图反复缩小 —— 早期版本那样递归会把图缩到 1x1，
+    贴进文档后被拉成一条线（表格行整行消失）。
     """
     a = np.asarray(img.convert("L"))
     ink = a < 128
@@ -58,17 +59,23 @@ def _safe(img: Image.Image, pad: int = 4) -> Image.Image:
     W, H = img.size
     x0, x1, y0, y1 = int(xs.min()), int(xs.max()), int(ys.min()), int(ys.max())
     ink_w, ink_h = x1 - x0 + 1, y1 - y0 + 1
-    if ink_w > W - 2 * pad or ink_h > H - 2 * pad:      # 实在放不下 → 等比缩一点
-        f = min((W - 2 * pad) / ink_w, (H - 2 * pad) / ink_h)
-        nw, nh = max(1, int(img.width * f)), max(1, int(img.height * f))
-        small = img.resize((nw, nh), Image.LANCZOS)
-        return _safe(small, pad) if (nw, nh) != (W, H) else small
-    dx = pad - x0 if x0 < pad else (W - pad - 1) - x1 if x1 > W - pad - 1 else 0
-    dy = pad - y0 if y0 < pad else (H - pad - 1) - y1 if y1 > H - pad - 1 else 0
-    if dx == 0 and dy == 0:
-        return img
-    out = Image.new("RGB", (W, H), (255, 255, 255))
-    out.paste(img, (dx, dy))
+    avail_w, avail_h = max(1, W - 2 * pad), max(1, H - 2 * pad)
+    bg = (255, 255, 255) if img.mode == "RGB" else 0   # RGB 必须给三元组，给 int 会变成红色底
+
+    if ink_w <= avail_w and ink_h <= avail_h:
+        dx = pad - x0 if x0 < pad else (W - pad - 1) - x1 if x1 > W - pad - 1 else 0
+        dy = pad - y0 if y0 < pad else (H - pad - 1) - y1 if y1 > H - pad - 1 else 0
+        if dx == 0 and dy == 0:
+            return img
+        out = Image.new(img.mode, (W, H), bg)
+        out.paste(img, (dx, dy))
+        return out
+
+    f = min(avail_w / ink_w, avail_h / ink_h)
+    crop = img.crop((x0, y0, x1 + 1, y1 + 1))
+    nw, nh = max(1, int(crop.width * f)), max(1, int(crop.height * f))
+    out = Image.new(img.mode, (W, H), bg)
+    out.paste(crop.resize((nw, nh), Image.LANCZOS), ((W - nw) // 2, (H - nh) // 2))
     return out
 
 
@@ -147,6 +154,52 @@ def _logical_lines(fill: dict, body_px: int, hand: Hand, text_w: float, book=Non
     return out
 
 
+def _plan_all(fill: dict, w_pt: float, band_pts: list[float], hand: Hand,
+              body_pt: float, book, span_fixed, dpi: int):
+    """排一次版但不画：返回 (逻辑行, 每条占几行, 总占用, 字号, 像素字号)。"""
+    k = dpi / 72.0
+    n_bands = len(band_pts)
+    # 模板里各条目留白行的高度并不相同（有 18pt 的，也有 12.6pt 的），
+    # 所以字号只做个安全上限，不能再按"最小行高/1.55"往下压 ——
+    # 一压就变成 8pt、一屏只写五行、下面大片空白（这就是"心得写不满"的真凶）。
+    body_pt = min(body_pt, 16.0)
+    items, spans, used, stats, avail = [], [], 0, {}, 0.0
+    for _ in range(40):
+        body_px = max(8, int(body_pt * k))
+        avail = w_pt * k - body_px * 0.95
+        stats = {}
+        items = _logical_lines(fill, body_px, hand, avail, book=book, stats=stats)
+        if len(items) > n_bands:
+            items = [it for it in items if it[0] != "blank"]
+        # 行距：能塞满就用更大的行距（1~3 个空行），塞不下就 1
+        if span_fixed:
+            span = max(1, min(int(span_fixed), n_bands))
+        else:
+            span = max(1, min(3, n_bands // max(1, len(items))))
+        spans = [(1 if it[0] in ("t", "blank") else span) for it in items]
+        used = sum(spans)
+        if used <= n_bands and stats.get("tbl_w", 0) <= avail:
+            break
+        if body_pt <= 7.0:
+            break
+        body_pt *= 0.94
+    return items, spans, used, body_pt, max(8, int(body_pt * k))
+
+
+def plan_bands(fill: dict, w_pt: float, band_pts: list[float], hand: Hand,
+               body_pt: float = 11.0, book=None, span_fixed=None, dpi: int = 300
+               ) -> tuple[int, int, float]:
+    """只算不画：返回 (需要占用几个空行, 逻辑行数, 用到的字号)。
+
+    格子不够长时 filler 用它先补空行（spill），就不用裁内容、也不用缩到看不清。
+    """
+    if not fill or not band_pts:
+        return 0, 0, body_pt
+    items, spans, used, bp, _ = _plan_all(fill, w_pt, band_pts, hand, body_pt,
+                                          book, span_fixed, dpi)
+    return used, len(items), bp
+
+
 def render_bands(fill: dict, w_pt: float, band_pts: list[float],
                  hand: Hand, seed: int = 0, dpi: int = 300, bold: int = 1,
                  noise: int = 4, body_pt: float = 11.0, book=None,
@@ -162,54 +215,27 @@ def render_bands(fill: dict, w_pt: float, band_pts: list[float],
         return out
     k = dpi / 72.0
 
-    # 每行最多能写多大字：1.55 倍字号才能保证笔画不出界
     n_bands = len(band_pts)
-    body_pt = min(body_pt, min(band_pts) / 1.55)
-    body_px = max(8, int(body_pt * k))
-
-    # 可用宽度必须扣掉 Writer 的右页边距，否则行尾会溢出画布、最后一个字被裁掉
-    avail = w_pt * k - body_px * 0.85 - body_px * 0.10
-    stats: dict = {}
-    items = _logical_lines(fill, body_px, hand, avail, book=book, stats=stats)
-    if len(items) > n_bands:                      # 先去掉表前那一空行
-        items = [it for it in items if it[0] != "blank"]
-    # 行数比空格子还多 / 表格比版心还宽 → 逐步缩小字号（绝不丢内容、绝不裁字）
-    while (len(items) > n_bands or stats.get("tbl_w", 0) > avail) and body_pt > 7.0:
-        body_pt *= 0.92
-        body_px = max(7, int(body_pt * k))
-        avail = w_pt * k - body_px * 0.85 - body_px * 0.10
-        stats = {}
-        items = _logical_lines(fill, body_px, hand, avail, book=book, stats=stats)
-    if not items:
-        return out
-    # 行距（每条逻辑行占几个空行）：
-    #   span_fixed 给了就一律用它 —— 全篇行距一致；
-    #   没给 = 能 2 行距就 2（写满），内容密就用 1。
-    # 放不下时**先缩字号，绝不丢行**：宁可这一格字小半号，也不能少写一句。
-    def _plan(bp_px: int, bp_pt: float):
-        av = w_pt * k - bp_px * 0.85 - bp_px * 0.10
-        st: dict = {}
-        its = _logical_lines(fill, bp_px, hand, av, book=book, stats=st)
-        if len(its) > n_bands:
-            its = [it for it in its if it[0] != "blank"]
-        sp = max(1, min(int(span_fixed), n_bands)) if span_fixed else \
-             (2 if len(its) * 2 <= n_bands else 1)
-        spans = [(1 if it[0] in ("t", "blank") else sp) for it in its]
-        return its, spans, sum(spans), st, av
-
-    items, rows_span, used, stats, avail = _plan(body_px, body_pt)
-    guard = 0
-    while (used > n_bands or stats.get("tbl_w", 0) > avail) and body_pt > 7.0 and guard < 40:
-        body_pt *= 0.94
-        body_px = max(7, int(body_pt * k))
-        items, rows_span, used, stats, avail = _plan(body_px, body_pt)
-        guard += 1
+    items, rows_span, used, body_pt, body_px = _plan_all(
+        fill, w_pt, band_pts, hand, body_pt, book, span_fixed, dpi)
     if not items:
         return out
     if used > n_bands:
         print(f"   ⚠ {used} 行占用 > {n_bands} 个空行（已缩到 {body_pt:.1f}pt）", flush=True)
-    body_pt = min(body_pt, (min(band_pts) * max(rows_span)) / 1.45)
-    body_px = max(8, int(body_pt * k))
+
+    # 除不尽的情况（17 个空行放 7 行）改成"按比例铺满"：
+    # 每行占的带宽按 i/k 均分，格内行距最多差一个空行，但整个格子是满的。
+    # 表格不铺（数据行应该紧凑）。
+    if span_fixed is None and not fill.get("table") and len(items) >= 2:
+        kk = len(items)
+        base, rem = divmod(n_bands, kk)
+        if base >= 1:
+            # 先给每行一样的高度，除不尽的余数补给最后几行：
+            # 这样整块看起来行距是均匀的，只有末尾松一点（手写本来就会这样）
+            rows_span = [base] * kk
+            for i in range(kk - rem, kk):
+                rows_span[i] += 1
+            used = sum(rows_span)
 
     total = used
     top = 0 if top_align else max(0, (n_bands - min(total, n_bands)) // 2)

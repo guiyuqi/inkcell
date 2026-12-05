@@ -423,6 +423,8 @@ def main() -> int:
 
     outdir = args.project / "work" / "slots"
     outdir.mkdir(parents=True, exist_ok=True)
+    for old in outdir.glob("slot*.png"):        # 旧图必须清掉：
+        old.unlink()                            # 否则本次少生成的格子会留着上一版的图，检查会被误导
 
     cur_exp = "" if "" in fills else None
     cur_fill: dict = fills[""]["fill"] if "" in fills else {}
@@ -446,7 +448,13 @@ def main() -> int:
                        if fills[key].get("dir") else fig_dir)
             # 不 continue：同一个段落可能就是条目标题，交给下面的 slot 匹配
 
-        slot = None
+        # 以"（…）"开头的短说明行（如「（实验结果真值表）」）是上一条目的标题，
+        # 不是独立格子：它的空行属于上一条目，别再算一次（否则内容会互相覆盖）。
+        if re.fullmatch(r"[（(][^）)]{2,20}[）)]", t) and i + 1 < n and is_blank(paras[i + 1]):
+            i += 1
+            continue
+
+        slot = cur_slot if False else None
         if cur_fill and t:
             for k, v in cur_fill.items():
                 if t.startswith(norm(k)) or norm(k) in t:
@@ -484,6 +492,33 @@ def main() -> int:
                     stat["imgs"] += 1
                     i = j
                     continue
+
+                # 格子不够长 → 先在最后一个空行后面补同样行高的空行（spill），
+                # 绝不因为格子短而裁掉句子，也不把字缩到看不清
+                if not slot[1].get("code") and not slot[1].get("figure"):
+                    from inkcell.render.slot import plan_bands
+                    used, _n, _bp = plan_bands(slot[1], W - 4, heights, hand,
+                                               body_pt=body_pt, book=book,
+                                               span_fixed=(args.span or None))
+                    extra = used - len(blanks)
+                    if extra > 0:
+                        last = blanks[-1]
+                        h_last = heights[-1] if heights else 18.0
+                        for _ in range(extra):
+                            nl = _new_para_after(last)
+                            pPr = nl._p.get_or_add_pPr()
+                            from docx.oxml import OxmlElement
+                            sp = pPr.find(qn("w:spacing"))
+                            if sp is None:
+                                sp = OxmlElement("w:spacing"); pPr.append(sp)
+                            sp.set(qn("w:line"), str(int(round(h_last * 20))))
+                            sp.set(qn("w:lineRule"), "exact")
+                            sp.set(qn("w:before"), "0"); sp.set(qn("w:after"), "0")
+                            blanks.append(nl)
+                            heights.append(h_last)
+                            last = nl
+                        print(f"     +{extra} 行（{slot[0][:14]} 格子不够，补到 {len(blanks)} 行）",
+                              file=sys.stderr)
 
                 if slot[1].get("figure"):
                     # 电路图：整格一张，不分条（分条会把线条切开）
