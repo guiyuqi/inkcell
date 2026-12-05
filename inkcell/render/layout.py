@@ -135,6 +135,15 @@ class Writer:
 
     # ------------------------------------------------------------ 写字
     def _measure(self, size: int, text: str) -> float:
+        # 没有回落字体时（字库全覆盖），按字库的 advance 量宽度
+        if not self.hand.fonts:
+            tot = 0.0
+            for ch in text:
+                if ch == " ":
+                    tot += size * 0.5
+                else:
+                    tot += self.book.get(ch, size, 0).advance
+            return tot
         fi = self.book._usable_font_idx(text[0]) if text else 0
         return float(self.hand._font(fi, size).getlength(text))
 

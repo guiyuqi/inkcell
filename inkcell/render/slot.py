@@ -149,7 +149,8 @@ def _logical_lines(fill: dict, body_px: int, hand: Hand, text_w: float, book=Non
 
 def render_bands(fill: dict, w_pt: float, band_pts: list[float],
                  hand: Hand, seed: int = 0, dpi: int = 300, bold: int = 1,
-                 noise: int = 4, body_pt: float = 11.0, book=None
+                 noise: int = 4, body_pt: float = 11.0, book=None,
+                 span_fixed: int | None = None, top_align: bool = True
                  ) -> list[tuple[int, int, Image.Image]]:
     """每个空行一张图（返回到 band_pts 等长的列表，None = 该行留白）。
 
@@ -181,24 +182,48 @@ def render_bands(fill: dict, w_pt: float, band_pts: list[float],
         items = _logical_lines(fill, body_px, hand, avail, book=book, stats=stats)
     if not items:
         return out
-    # 内容少就每条占 2 行（写大一点），内容多就一条一行；绝不丢条目
-    span = 2 if len(items) * 2 <= n_bands else 1
-    if len(items) > n_bands:
-        print(f"   ⚠ 缩到 {body_pt:.1f}pt 仍然 {len(items)} 行 > {n_bands} 行", flush=True)
-    body_pt = min(body_pt, (min(band_pts) * span) / 1.45)
+    # 行距（每条逻辑行占几个空行）：
+    #   span_fixed 给了就一律用它 —— 全篇行距一致；
+    #   没给 = 能 2 行距就 2（写满），内容密就用 1。
+    # 放不下时**先缩字号，绝不丢行**：宁可这一格字小半号，也不能少写一句。
+    def _plan(bp_px: int, bp_pt: float):
+        av = w_pt * k - bp_px * 0.85 - bp_px * 0.10
+        st: dict = {}
+        its = _logical_lines(fill, bp_px, hand, av, book=book, stats=st)
+        if len(its) > n_bands:
+            its = [it for it in its if it[0] != "blank"]
+        sp = max(1, min(int(span_fixed), n_bands)) if span_fixed else \
+             (2 if len(its) * 2 <= n_bands else 1)
+        spans = [(1 if it[0] in ("t", "blank") else sp) for it in its]
+        return its, spans, sum(spans), st, av
+
+    items, rows_span, used, stats, avail = _plan(body_px, body_pt)
+    guard = 0
+    while (used > n_bands or stats.get("tbl_w", 0) > avail) and body_pt > 7.0 and guard < 40:
+        body_pt *= 0.94
+        body_px = max(7, int(body_pt * k))
+        items, rows_span, used, stats, avail = _plan(body_px, body_pt)
+        guard += 1
+    if not items:
+        return out
+    if used > n_bands:
+        print(f"   ⚠ {used} 行占用 > {n_bands} 个空行（已缩到 {body_pt:.1f}pt）", flush=True)
+    body_pt = min(body_pt, (min(band_pts) * max(rows_span)) / 1.45)
     body_px = max(8, int(body_pt * k))
 
-    used = min(len(items), max(1, n_bands // span))
-    top = max(0, (n_bands - used * span) // 2)
+    total = used
+    top = 0 if top_align else max(0, (n_bands - min(total, n_bands)) // 2)
 
-    for n, item in enumerate(items[:used]):
-        bi = top + n * span
-        if bi >= n_bands:
-            break
+    pos = top
+    for item, sp in zip(items, rows_span):
         kind, payload = item
+        if pos + sp > n_bands:
+            break
+        bi = pos
+        pos += sp
         if kind == "blank":
             continue
-        h_pt = sum(band_pts[bi:bi + span])
+        h_pt = sum(band_pts[bi:bi + sp])
         paper, W, H = _canvas(w_pt, h_pt, dpi, noise)
         w = _make_writer(paper, W, H, hand, seed + bi * 31, bold, body_px, book=book)
         base_y = min(float(H * 0.62), float(H - body_px * 0.30))
@@ -210,7 +235,7 @@ def render_bands(fill: dict, w_pt: float, band_pts: list[float],
         else:
             for cell_atoms, x in payload:                        # type: ignore[misc]
                 w._draw_line(cell_atoms, float(x), base_y, body_px)
-        out.append((bi, span, _safe(_flat(w, W, H))))
+        out.append((bi, sp, _safe(_flat(w, W, H))))
     return out
 
 

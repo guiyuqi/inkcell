@@ -40,6 +40,10 @@ def main() -> int:
     src = Document(str(args.src))
     out = Document(str(args.out))
     base = Document(str(args.baseline)) if args.baseline else src
+    def _consolas(doc):
+        return sum(1 for p in doc.paragraphs for r in p.runs
+                   if "Consolas" in (r.font.name or ""))
+
     ps, po = len(base.paragraphs), len(out.paragraphs)
     ls = sum(1 for p in base.paragraphs if p._p.find(qn("w:pPr")) is not None
              and p._p.pPr.find(qn("w:spacing")) is not None
@@ -48,16 +52,23 @@ def main() -> int:
              and p._p.pPr.find(qn("w:spacing")) is not None
              and p._p.pPr.find(qn("w:spacing")).get(qn("w:lineRule")) == "exact")
     ok = True
+    cs, co = _consolas(base), _consolas(out)      # 贴进去的代码行（印刷体）
     print(f"段落数  源 {ps} → 出 {po}", end="  ")
-    if ps != po:
+    if ps == po:
+        print("✓")
+    elif co > cs:
+        # 代码是用新段落贴的（原模板空行不够），段落变多是预期内的
+        extra = co - cs
+        print(f"（+{po - ps}：其中 {extra} 行是追加的打印体代码，其余为追加图）")
+    else:
         print("✗ 变了（版面被动过）"); ok = False
-    else:
-        print("✓")
     print(f"exact 行距段落  源 {ls} → 出 {lo}", end="  ")
-    if ls != lo:
-        print("✗"); ok = False
-    else:
+    if ls == lo:
         print("✓")
+    elif co > cs:
+        print("（同上：追加代码用 exact 行距）")
+    else:
+        print("✗"); ok = False
 
     root = out.element.body
     anchors = root.findall(".//" + qn("w:drawing") + "/" + qn("wp:anchor"))

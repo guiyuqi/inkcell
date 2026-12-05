@@ -25,7 +25,7 @@ from docx.shared import Pt, RGBColor
 
 from inkcell.render.anchor import to_anchor
 from inkcell.render.core import Hand
-from inkcell.render.slot import render_bands, render_figure
+from inkcell.render.slot import render_bands, render_figure, load_code
 
 from inkcell.paths import default_fonts, load_project       # noqa: E402
 
@@ -209,6 +209,60 @@ def paste_code(doc, blanks, lines: list[str], size_pt: float = 9.0,
     return min(len(lines), len(blanks) + max(0, len(lines) - len(blanks)))
 
 
+def _new_para_after(after):
+    """在 after 后面插一个空段落（克隆原格式，去掉内容）。"""
+    from docx.text.paragraph import Paragraph
+    import copy as _copy
+    new_el = _copy.deepcopy(after._p)
+    after._p.addnext(new_el)
+    for r in list(new_el.findall(qn("w:r"))):
+        new_el.remove(r)
+    return Paragraph(new_el, after._parent)
+
+
+def append_parts(doc, after, parts, w_pt: float, stat: dict,
+                 fig_dir: Path | None = None, code_dir: Path | None = None,
+                 code_pt: float = 9.0, code_pitch: float = 11.6):
+    """格子之后追加的内容：结构图（印刷版整图）与代码（Consolas 原文）。
+
+    parts 是列表，按顺序处理，例如：
+        [{"figure": "block.png"}, {"code": ["taxi_top.vhd", "fee_core.vhd"]}]
+    返回最后一个新段落。
+    """
+    from docx.shared import Pt as _Pt
+    from docx.text.paragraph import Paragraph
+
+    last = after
+    for part in parts or ():
+        if part.get("figure"):
+            f = (fig_dir or Path(".")) / part["figure"]
+            if not f.exists():
+                print(f"  !! 追加图缺失：{f}", file=sys.stderr)
+                continue
+            p = _new_para_after(last)
+            run = p.add_run()
+            run.add_picture(str(f), width=_Pt(w_pt))
+            dr = run._r.find(qn("w:drawing"))
+            if dr is not None:
+                to_anchor(dr, offset_y=0, shape_id=9000 + stat.get("imgs", 0))
+            stat["imgs"] = stat.get("imgs", 0) + 1
+            last = p
+        elif part.get("code"):
+            lines = load_code(part["code"], code_dir or Path("."))
+            seed = _new_para_after(last)
+            paste_code(doc, [seed], lines, size_pt=code_pt, pitch_pt=code_pitch)
+            cur, n = seed, 0
+            while n < len(lines) - 1:
+                nxt = cur._p.getnext()
+                if nxt is None:
+                    break
+                cur = Paragraph(nxt, cur._parent)
+                n += 1
+            last = cur
+            print(f"     追加代码 {len(lines)} 行", file=sys.stderr)
+    return last
+
+
 # ------------------------------------------------------------------ 封面字段
 def _width(t: str) -> int:
     return sum(2 if ord(c) > 0x2E80 else 1 for c in t)
@@ -272,13 +326,22 @@ def main() -> int:
                     help="代码目录（默认 <project>/assets/code）")
     ap.add_argument("--cover", type=Path, default=None,
                     help="封面字段 JSON（默认 <project>/data/cover.json）")
+    ap.add_argument("--span", type=int, default=0,
+                    help="每条逻辑行占几个空行（=行距倍数）；0 表示自动")
+    ap.add_argument("--center", action="store_true",
+                    help="文字在格子里居中（默认顶端对齐，更像手写）")
     ap.add_argument("--no-handwriting", action="store_true", help="不用真迹，退回字体")
     args = ap.parse_args()
     args.project = Path(args.project).resolve()
     proj = load_project(args.project)
     SRC = proj.assets                     # 图/代码的相对根
     args.out = Path(args.out) if args.out else proj.out / "report.docx"
-    args.font = args.font or [str(p) for p in default_fonts()]
+    proj_fonts = []
+    fdir = proj.assets / "fonts"
+    if fdir.is_dir():
+        proj_fonts = [p for p in sorted(fdir.iterdir())
+                      if p.suffix.lower() in (".ttf", ".otf", ".ttc")]
+    args.font = args.font or [str(p) for p in default_fonts(proj_fonts)]
     FILLS = proj.fill_data
     if not FILLS.exists():
         print(f"!! 没有内容数据：{FILLS}", file=sys.stderr)
@@ -375,20 +438,25 @@ def main() -> int:
                     slot = (k, v)
                     break
 
-        # 数一数后面有几个空段落 = 这个格子有几行
+        # 数一数后面有几个空段落 = 这个格子有几行。
+        # 条目后面可能先跟一句"（根据选定题目不同，自行描述，可附页）"这类说明，
+        # 说明本身不是格子，跳过它再数。
         if slot:
-            j = i + 1
+            k = i + 1
+            while k < n and not is_blank(paras[k]) and norm(paras[k].text)[:1] in ("（", "("):
+                k += 1
+            j = k
             while j < n and is_blank(paras[j]):
                 j += 1
-            blanks = paras[i + 1:j]
+            blanks = paras[k:j]
             only = [norm(k) for k in args.only.split(",") if k.strip()]
             skip = bool(only) and not any(norm(cur_exp or "").startswith(o[:3]) for o in only)
             if blanks and not skip:
                 W = text_width_pt(doc, blanks[0])
                 heights = [line_height_pt(b) for b in blanks]
                 H = sum(heights)
-                s_rng = np.random.default_rng(args.seed + stat["slots"] * 7 + 13)
-                body_pt = max(8.0, min(16.0, args.body_pt * float(s_rng.normal(1.0, 0.05))))
+                # 字号不再逐格抖动：所有条目字号一致，行距才看得出来是统一的
+                body_pt = float(args.body_pt)
 
                 if slot[1].get("code"):
                     from inkcell.render.slot import load_code
@@ -421,7 +489,8 @@ def main() -> int:
                     items = render_bands(slot[1], W - 4, heights, hand,
                                          seed=args.seed + stat["slots"], dpi=300,
                                          bold=args.bold, noise=args.noise, body_pt=body_pt,
-                                         book=book)
+                                         book=book, span_fixed=(args.span or None),
+                                         top_align=not args.center)
                     if items:
                         stat["slots"] += 1
                         sid = stat["slots"] * 100
@@ -437,6 +506,10 @@ def main() -> int:
                                 to_anchor(dr, offset_y=0, shape_id=sid + nn)
                             stat["imgs"] += 1
                         stat.setdefault("calc", []).append((slot[0], round(H, 1), body_pt))
+                    if slot[1].get("append") and blanks:
+                        append_parts(doc, blanks[-1], slot[1]["append"], W - 4, stat,
+                                     fig_dir=cur_dir, code_dir=code_dir,
+                                     code_pt=args.code_pt, code_pitch=args.code_pitch)
             i = j
             continue
 
